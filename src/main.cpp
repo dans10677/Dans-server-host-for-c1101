@@ -12,7 +12,7 @@
 #include <map>
 
 #define PIN_POWER_ON  15 
-#define FW_VERSION "v1.0.0"
+#define FW_VERSION "v1.1.0"
 #define PIN_ENC_A     4
 #define PIN_ENC_B     5
 #define PIN_ENC_BTN   0
@@ -644,8 +644,34 @@ server.onNotFound([captiveHTML](AsyncWebServerRequest *request) { request->send(
 server.begin();
 isHosting = true;
 drawHostingScreen();
+} 
+#define BTN_SIDE 14
+bool screenAsleep = false;
+unsigned long sideHoldStart = 0;
+
+void setupButtons() {
+  pinMode(BTN_SIDE, INPUT_PULLUP);
 }
-void setup() {
+
+void handleButtons() {
+  if (digitalRead(BTN_SIDE) == LOW) {
+    if (sideHoldStart == 0) sideHoldStart = millis();
+    if (millis() - sideHoldStart > 2000) {
+      display.setBrightness(0);
+      esp_sleep_enable_ext0_wakeup(GPIO_NUM_0, 0);
+      esp_deep_sleep_start();
+    }
+  } else if (sideHoldStart != 0) {
+    if (millis() - sideHoldStart < 2000) {
+      screenAsleep = !screenAsleep;
+      display.setBrightness(screenAsleep ? 0 : 255);
+    }
+    sideHoldStart = 0;
+  }
+}
+
+void setup() { 
+setupButtons();
 esp_task_wdt_deinit();
 pinMode(PIN_POWER_ON, OUTPUT);
 digitalWrite(PIN_POWER_ON, HIGH);
@@ -667,7 +693,8 @@ scanGamesFolder();
 drawMenu();
 }
 void loop() {
-if (isHosting) {
+if (isHosting) { 
+handleButtons();
 dnsServer.processNextRequest();
 processStun();
 ws.cleanupClients();
