@@ -343,6 +343,7 @@ String rewriteMdnsJson(const String &json, const String &senderIp) {
   return out;
 }
 
+
 void onRelayEvent(AsyncWebSocket *srv, AsyncWebSocketClient *client, AwsEventType type, void *arg, uint8_t *data, size_t len) {
   uint32_t cid = client->id();
   if (type == WS_EVT_DISCONNECT) {
@@ -457,11 +458,30 @@ void onRelayEvent(AsyncWebSocket *srv, AsyncWebSocketClient *client, AwsEventTyp
   }
       } else if (pktId == 0x10 && relayClientRoom.count(cid)) {
     String code = relayClientRoom[cid];
-    for (auto const &kv : relayClientRoom) {
-      if (kv.first != cid && kv.second == code) {
-        AsyncWebSocketClient *peer = srv->client(kv.first);
-        if (peer && peer->status() == WS_CONNECTED && peer->canSend()) {
-          peer->binary(fullData, fullLen);
+    uint32_t hostId = relayRooms.count(code) ? relayRooms[code] : 0;
+
+    if (cid != hostId) {
+      // Guest -> Host: prepend senderPeerId so Host knows which guest sent it
+      AsyncWebSocketClient *host = srv->client(hostId);
+      if (host && host->status() == WS_CONNECTED && host->canSend()) {
+        String senderPeer = clientPeerId(cid);
+        std::vector<uint8_t> fwd = {0x10};
+        appendASCII8(fwd, senderPeer);
+        fwd.insert(fwd.end(), fullData + 1, fullData + fullLen);
+        host->binary(fwd.data(), fwd.size());
+      }
+    } else {
+      // Host -> Specific Guest: read targetPeerId and send payload only to that guest
+      String targetPeer = readASCII8(fullData, fullLen, pos);
+      for (auto const &kv : relayClientRoom) {
+        if (kv.first != cid && kv.second == code && clientPeerId(kv.first) == targetPeer) {
+          AsyncWebSocketClient *peer = srv->client(kv.first);
+          if (peer && peer->status() == WS_CONNECTED && peer->canSend()) {
+            std::vector<uint8_t> fwd = {0x10};
+            fwd.insert(fwd.end(), fullData + pos, fullData + fullLen);
+            peer->binary(fwd.data(), fwd.size());
+          }
+          break;
         }
       }
     }
@@ -496,12 +516,11 @@ void onRelayEvent(AsyncWebSocket *srv, AsyncWebSocketClient *client, AwsEventTyp
         }
       }
     }
-  
-
-  
-  relayFragBuf.erase(cid);
   }
+
+  relayFragBuf.erase(cid);
 }
+
 void onWsEvent(AsyncWebSocket *srv, AsyncWebSocketClient *client, AwsEventType type, void *arg, uint8_t *data, size_t len) {
   if (type == WS_EVT_DISCONNECT) {
     wsFragBuf.erase(client->id());
@@ -596,8 +615,7 @@ String getPortalHTML() {
 void startHosting(String filename) {
   hostedName = filename;
   hostedFile = "/games/" + filename;
-  saveFilePath = "/saves/" + filename + ".sav";
-  bool isGzip = filename.endsWith(".gz");
+  saveFilePath = "/saves/" + filename + ".sav"; 
 
   loadWorldSave();
   relayRooms.clear();
@@ -624,13 +642,20 @@ void startHosting(String filename) {
   relay.onEvent(onRelayEvent);
   server.addHandler(&ws);
   server.addHandler(&relay);
+server.on(gameRoute.c_str(), HTTP_GET, [](AsyncWebServerRequest *request) {
+  File f = SD.open(hostedFile, FILE_READ);
+  if (!f) {
+    request->send(404, "text/plain", "Game file not found");
+    return;
+  }
+  AsyncWebServerResponse *response = request->beginResponse(f, hostedFile, "text/html");
+  if (hostedFile.endsWith(".gz")) {
+    response->addHeader("Content-Encoding", "gzip");
+  }
+  response->addHeader("Cache-Control", "public, max-age=86400");
+  request->send(response);
+});
 
-  server.on(gameRoute.c_str(), HTTP_GET, [isGzip](AsyncWebServerRequest *request) {
-    AsyncWebServerResponse *response = request->beginResponse(SD, hostedFile, "text/html");
-    if (isGzip) response->addHeader("Content-Encoding", "gzip");
-    response->addHeader("Cache-Control", "public, max-age=86400");
-    request->send(response);
-  });
 
 server.on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
 request->send(200, "text/html", getPortalHTML());
