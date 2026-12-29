@@ -12,7 +12,8 @@
 #include <map>
 
 #define PIN_POWER_ON  15 
-#define FW_VERSION "v1.1.0"
+#define FW_VERSION "v1.1.0" 
+#define BTN_SIDE 6
 #define PIN_ENC_A     4
 #define PIN_ENC_B     5
 #define PIN_ENC_BTN   0
@@ -645,7 +646,6 @@ server.begin();
 isHosting = true;
 drawHostingScreen();
 } 
-#define BTN_SIDE 14
 bool screenAsleep = false;
 unsigned long sideHoldStart = 0;
 
